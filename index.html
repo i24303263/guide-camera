@@ -34,7 +34,7 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
 #empty{position:absolute;inset:10px 14px;border:2px dashed var(--line);border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--mute);text-align:center;padding:20px}
 #status{min-height:22px;text-align:center;font-size:14px;color:var(--acc);padding:0 16px}
 .bar{display:grid;gap:10px;padding:10px 16px 16px}
-.row{display:flex;gap:10px}.row>*{flex:1}
+.row{display:flex;gap:10px}.row>*{flex:1}.row .clr{flex:0 0 auto}
 </style>
 <section id="setup" class="view">
   <header>
@@ -53,7 +53,8 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
   <div class="bar">
     <div class="seg" id="modeA" role="group" aria-label="ガイドの種類"></div>
     <div class="row">
-      <label class="btn" for="file">写真を変える</label>
+      <button class="btn clr" id="clrA">クリア</button>
+      <label class="btn" for="file">写真を選ぶ</label>
       <button class="btn main" id="go">カメラを起動</button>
     </div>
   </div>
@@ -80,6 +81,8 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
 .side.r{justify-content:flex-end}
 #thumb{width:52px;height:52px;border-radius:10px;object-fit:cover;border:2px solid #fff;background:#222}
 .sm{min-height:44px;padding:0 14px;font-size:14px}
+.mrow{display:flex;gap:10px;align-items:center}.mrow .seg{flex:1}
+.clr.armed{background:#5a1d1d;border-color:#ff6b6b;color:#fff}
 .stk{display:flex;flex-direction:column;gap:6px}.stk .sm{min-height:40px;padding:0 12px}
 #toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:rgba(0,0,0,.75);color:var(--ink);padding:8px 16px;border-radius:999px;font-size:14px;white-space:nowrap;pointer-events:none}
 #lvBtn[aria-pressed=true]{background:#1f3b2b;border-color:#3ddc84;color:#3ddc84}
@@ -107,7 +110,7 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
     </div>
   </div>
   <div id="ctl">
-    <div class="seg" id="modeB" role="group" aria-label="ガイドの種類"></div>
+    <div class="mrow"><div class="seg" id="modeB" role="group" aria-label="ガイドの種類"></div><button class="btn sm clr" id="clrB">クリア</button></div>
     <div class="op">ガイド濃さ<input type="range" id="op" min="0" max="100" value="45" aria-label="ガイドの濃さ"><output id="opv">45%</output><button class="btn sm" id="lvBtn" aria-pressed="true">水平器</button></div>
     <div class="shoot">
       <div class="side">
@@ -328,6 +331,28 @@ function useAsRef(c) {
   toast('基準写真に設定しました。ガイドに合わせて撮影できます');
 }
 $('useRef').addEventListener('click', () => { if (lastCanvas) useAsRef(lastCanvas); });
+
+/* ---------- クリア（2回押しで基準写真を消去） ---------- */
+for (const id of ['clrA','clrB']) $(id).addEventListener('click', e => {
+  const b = e.currentTarget;
+  if (!ref) { if (id === 'clrB') toast('基準写真はまだありません'); return; }
+  if (!b.classList.contains('armed')) {
+    b.classList.add('armed'); b.textContent = 'もう一度で消去';
+    clearTimeout(b._t); b._t = setTimeout(() => disarm(b), 3000);
+    return;
+  }
+  disarm(b); clearRef();
+});
+function disarm(b) { b.classList.remove('armed'); b.textContent = 'クリア'; }
+
+function clearRef() {
+  ref = null; guide = null; edgeCache = null;
+  $('prev').classList.add('hidden'); $('empty').classList.remove('hidden');
+  $('useRef').classList.add('hidden');
+  status('');
+  drawOverlay(); persist();
+  if (!$('cam').classList.contains('hidden')) toast('基準写真をクリアしました。次に撮った写真が基準になります', 3500);
+}
 
 let toastT = 0;
 function toast(t, ms = 2500) {
