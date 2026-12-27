@@ -44,8 +44,9 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
   <div id="prevWrap">
     <canvas id="prev" class="hidden" aria-label="基準写真"></canvas>
     <div id="empty">
-      <div>まず基準にする写真を選んでください</div>
-      <label class="btn main" for="file">基準写真を選ぶ</label>
+      <div>まず基準にする写真を撮るか選んでください</div>
+      <button class="btn main" id="camRef">カメラで撮る</button>
+      <label class="btn" for="file">保存済みの写真から選ぶ</label>
     </div>
   </div>
   <div id="status" role="status"></div>
@@ -53,7 +54,7 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
     <div class="seg" id="modeA" role="group" aria-label="ガイドの種類"></div>
     <div class="row">
       <label class="btn" for="file">写真を変える</label>
-      <button class="btn main" id="go" disabled>カメラを起動</button>
+      <button class="btn main" id="go">カメラを起動</button>
     </div>
   </div>
   <input type="file" id="file" accept="image/*" class="hidden">
@@ -79,6 +80,8 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
 .side.r{justify-content:flex-end}
 #thumb{width:52px;height:52px;border-radius:10px;object-fit:cover;border:2px solid #fff;background:#222}
 .sm{min-height:44px;padding:0 14px;font-size:14px}
+.stk{display:flex;flex-direction:column;gap:6px}.stk .sm{min-height:40px;padding:0 12px}
+#toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:rgba(0,0,0,.75);color:var(--ink);padding:8px 16px;border-radius:999px;font-size:14px;white-space:nowrap;pointer-events:none}
 #lvBtn[aria-pressed=true]{background:#1f3b2b;border-color:#3ddc84;color:#3ddc84}
 #lvl{position:absolute;top:14px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 #lvLine{width:160px;height:3px;border-radius:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.6)}
@@ -100,6 +103,7 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
       <div id="okFrame" class="hidden"></div>
       <div id="lvl" class="hidden"><div id="lvLine"></div><div id="lvBub"><i id="lvDot"></i></div><span id="lvTxt"></span></div>
       <div id="camErr" class="hidden"></div>
+      <div id="toast" class="hidden"></div>
     </div>
   </div>
   <div id="ctl">
@@ -112,7 +116,10 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
       </div>
       <button id="shutter" aria-label="撮影"></button>
       <div class="side r">
-        <button class="btn sm hidden" id="save">保存</button>
+        <div class="stk">
+          <button class="btn sm hidden" id="save">保存</button>
+          <button class="btn sm hidden" id="useRef">基準に</button>
+        </div>
         <img id="thumb" class="hidden" alt="直前の写真">
       </div>
     </div>
@@ -158,9 +165,10 @@ $('file').addEventListener('change', async e => {
 });
 
 function setRef(img) {
-  const s = Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight));
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const s = Math.min(1, MAX / Math.max(iw, ih));
   ref = document.createElement('canvas');
-  ref.width = Math.round(img.naturalWidth * s); ref.height = Math.round(img.naturalHeight * s);
+  ref.width = Math.round(iw * s); ref.height = Math.round(ih * s);
   ref.getContext('2d').drawImage(img, 0, 0, ref.width, ref.height);
   edgeCache = null;
   $('empty').classList.add('hidden');
@@ -220,10 +228,12 @@ function thicken(src, t) {
 }
 
 /* ---------- カメラ ---------- */
+$('camRef').addEventListener('click', () => $('go').click());
 $('go').addEventListener('click', async () => {
   unlockAudio(); if (levelOn) requestSensor();   // iOSはタップ操作の中で許可を求める必要がある
   $('setup').classList.add('hidden'); $('cam').classList.remove('hidden');
   await startCam();
+  if (!ref) toast('基準にする写真を撮影してください', 4000);
 });
 $('back').addEventListener('click', () => { stopCam(); $('cam').classList.add('hidden'); $('setup').classList.remove('hidden'); });
 $('flip').addEventListener('click', () => { facing = facing === 'environment' ? 'user' : 'environment'; startCam(); });
@@ -287,6 +297,7 @@ $('shutter').addEventListener('click', () => {
   const x = c.getContext('2d');
   if (facing === 'user') { x.translate(c.width, 0); x.scale(-1, 1); }
   x.drawImage(v, 0, 0);
+  lastCanvas = c;
   const fl = $('flash'); fl.style.opacity = .7; setTimeout(() => fl.style.opacity = 0, 80);
   c.toBlob(b => {
     if (!b) return;
@@ -294,6 +305,7 @@ $('shutter').addEventListener('click', () => {
     if (lastURL) URL.revokeObjectURL(lastURL);
     lastURL = URL.createObjectURL(b);
     $('thumb').src = lastURL; $('thumb').classList.remove('hidden'); $('save').classList.remove('hidden');
+    if (!ref) { useAsRef(c); } else $('useRef').classList.remove('hidden');
   }, 'image/jpeg', .92);
 });
 
@@ -308,6 +320,20 @@ $('save').addEventListener('click', async () => {
   document.body.appendChild(a); a.click(); a.remove();
 });
 $('thumb').addEventListener('click', () => $('save').click());
+
+let lastCanvas = null;
+function useAsRef(c) {
+  setRef(c); persist();
+  $('useRef').classList.add('hidden');
+  toast('基準写真に設定しました。ガイドに合わせて撮影できます');
+}
+$('useRef').addEventListener('click', () => { if (lastCanvas) useAsRef(lastCanvas); });
+
+let toastT = 0;
+function toast(t, ms = 2500) {
+  const el = $('toast'); el.textContent = t; el.classList.remove('hidden');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hidden'), ms);
+}
 
 function stamp() {
   const d = new Date(), p = n => String(n).padStart(2, '0');
