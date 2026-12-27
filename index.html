@@ -38,7 +38,7 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
 </style>
 <section id="setup" class="view">
   <header>
-    <h1>ガイド撮影</h1>
+    <h1>ガイド撮影 <span class="ver"></span></h1>
     <p>基準写真を半透明か輪郭線にして、カメラに重ねて撮影します</p>
   </header>
   <div id="prevWrap">
@@ -83,9 +83,11 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
 .sm{min-height:44px;padding:0 14px;font-size:14px}
 .mrow{display:flex;gap:10px;align-items:center}.mrow .seg{flex:1}
 .clr.armed{background:#5a1d1d;border-color:#ff6b6b;color:#fff}
+.ver{font-size:13px;font-weight:400;color:var(--mute);vertical-align:middle}
+.cv{position:absolute;left:8px;top:8px;font-size:11px;background:rgba(0,0,0,.55);padding:1px 8px;border-radius:999px;pointer-events:none}
 .stk{display:flex;flex-direction:column;gap:6px}.stk .sm{min-height:40px;padding:0 12px}
 #toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:rgba(0,0,0,.75);color:var(--ink);padding:8px 16px;border-radius:999px;font-size:14px;white-space:nowrap;pointer-events:none}
-#lvBtn[aria-pressed=true]{background:#1f3b2b;border-color:#3ddc84;color:#3ddc84}
+#autoBtn[aria-pressed=true],#lvBtn[aria-pressed=true]{background:#1f3b2b;border-color:#3ddc84;color:#3ddc84}
 #lvl{position:absolute;top:14px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 #lvLine{width:160px;height:3px;border-radius:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.6)}
 #lvBub{width:70px;height:70px;border-radius:50%;border:2px solid #fff;position:relative;box-shadow:0 0 0 1px rgba(0,0,0,.6),inset 0 0 0 1px rgba(0,0,0,.4)}
@@ -107,10 +109,11 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
       <div id="lvl" class="hidden"><div id="lvLine"></div><div id="lvBub"><i id="lvDot"></i></div><span id="lvTxt"></span></div>
       <div id="camErr" class="hidden"></div>
       <div id="toast" class="hidden"></div>
+      <span class="ver cv"></span>
     </div>
   </div>
   <div id="ctl">
-    <div class="mrow"><div class="seg" id="modeB" role="group" aria-label="ガイドの種類"></div><button class="btn sm clr" id="clrB">クリア</button></div>
+    <div class="mrow"><div class="seg" id="modeB" role="group" aria-label="ガイドの種類"></div><button class="btn sm" id="autoBtn" aria-pressed="true">自動撮影</button><button class="btn sm clr" id="clrB">クリア</button></div>
     <div class="op">ガイド濃さ<input type="range" id="op" min="0" max="100" value="45" aria-label="ガイドの濃さ"><output id="opv">45%</output><button class="btn sm" id="lvBtn" aria-pressed="true">水平器</button></div>
     <div class="shoot">
       <div class="side">
@@ -132,6 +135,8 @@ button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer}
 <script>
 {
 const $ = id => document.getElementById(id);
+const VERSION = 'v1.6（2026-12-27）';
+document.querySelectorAll('.ver').forEach(e => e.textContent = VERSION);
 const MAX = 1280, KEY = 'guidecam-v1';
 const MODES = [['whole','写真全体'],['edge','輪郭線']];
 
@@ -294,7 +299,8 @@ function applyOp() {
 $('op').addEventListener('input', () => { applyOp(); persist(); });
 
 /* ---------- 撮影・保存 ---------- */
-$('shutter').addEventListener('click', () => {
+$('shutter').addEventListener('click', () => shoot());
+function shoot() {
   const v = $('video'); if (!v.videoWidth) return;
   const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
   const x = c.getContext('2d');
@@ -310,7 +316,7 @@ $('shutter').addEventListener('click', () => {
     $('thumb').src = lastURL; $('thumb').classList.remove('hidden'); $('save').classList.remove('hidden');
     if (!ref) { useAsRef(c); } else $('useRef').classList.remove('hidden');
   }, 'image/jpeg', .92);
-});
+}
 
 $('save').addEventListener('click', async () => {
   if (!lastBlob) return;
@@ -367,6 +373,8 @@ function stamp() {
 
 /* ---------- 水平器 ---------- */
 let levelOn = true, lvOk = false, actx = null, listening = false;
+let autoOn = true, lvS = null, lvFlat = null, holdStart = 0, autoArmed = true;
+const AUTO_TH = 0.05, AUTO_MS = 2000;   // 表示が0.0°のまま2秒で自動撮影
 
 function unlockAudio() {
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}  // マナーモードでも鳴らす
@@ -385,6 +393,14 @@ function beep() {
     o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.13);
   }
   navigator.vibrate?.(60);
+}
+
+function shutterSound() {
+  if (!actx) return;
+  const n = actx.sampleRate * 0.07, buf = actx.createBuffer(1, n, actx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2;
+  const src = actx.createBufferSource(), g = actx.createGain();
+  g.gain.value = 0.6; src.buffer = buf; src.connect(g).connect(actx.destination); src.start();
 }
 
 function requestSensor() {
@@ -420,7 +436,19 @@ function onOri(e) {
   }
   $('lvLine').classList.toggle('hidden', flat);
   $('lvBub').classList.toggle('hidden', !flat);
-  $('lvTxt').textContent = val.toFixed(1) + '°';
+  // 手ぶれのちらつきを抑えるため平滑化
+  if (lvFlat !== flat || lvS == null) { lvS = val; lvFlat = flat; } else lvS = lvS * 0.8 + val * 0.2;
+  val = lvS;
+  let txt = val.toFixed(1) + '°';
+  if (autoOn && stream && val < AUTO_TH) {
+    const now = performance.now();
+    if (!holdStart) holdStart = now;
+    const left = (AUTO_MS - (now - holdStart)) / 1000;
+    if (autoArmed && left <= 0) { autoArmed = false; holdStart = 0; shutterSound(); shoot(); toast('自動で撮影しました'); }
+    else if (autoArmed) txt += ` 自動撮影まで${Math.max(0, left).toFixed(1)}秒`;
+  } else holdStart = 0;
+  if (val > 0.5) autoArmed = true;   // 一度傾けると次の自動撮影ができる
+  $('lvTxt').textContent = txt;
   if (!lvOk && val < enter) { lvOk = true; beep(); }
   else if (lvOk && val > exit) lvOk = false;
   box.classList.toggle('ok', lvOk);
@@ -432,6 +460,11 @@ function applyLevel() {
   $('lvBtn').textContent = levelOn ? '水平器' : '水平器 OFF';
   if (!levelOn) { $('lvl').classList.add('hidden'); $('okFrame').classList.add('hidden'); lvOk = false; }
 }
+function applyAuto() { $('autoBtn').setAttribute('aria-pressed', autoOn); $('autoBtn').textContent = autoOn ? '自動撮影' : '自動 OFF'; holdStart = 0; }
+$('autoBtn').addEventListener('click', () => {
+  autoOn = !autoOn; applyAuto(); persist();
+  if (autoOn) { unlockAudio(); if (!levelOn) { levelOn = true; applyLevel(); requestSensor(); } }
+});
 $('lvBtn').addEventListener('click', () => {
   levelOn = !levelOn; applyLevel(); persist();
   if (levelOn) { unlockAudio(); requestSensor(); }
@@ -440,7 +473,7 @@ $('lvBtn').addEventListener('click', () => {
 /* ---------- 前回のガイドを端末に保持 ---------- */
 function persist() {
   try {
-    const o = { mode, op: $('op').value, levelOn };
+    const o = { mode, op: $('op').value, levelOn, autoOn };
     if (ref) o.ref = ref.toDataURL('image/jpeg', .85);
     localStorage.setItem(KEY, JSON.stringify(o));
   } catch {}
@@ -452,6 +485,7 @@ async function restore() {
   if (MODES.some(([k]) => k === o.mode)) mode = o.mode;
   if (o.op) $('op').value = o.op;
   if (o.levelOn === false) levelOn = false;
+  if (o.autoOn === false) autoOn = false;
   if (!o.ref) return;
   const img = new Image(); img.src = o.ref;
   try { await img.decode(); } catch { return; }
@@ -460,7 +494,7 @@ async function restore() {
 }
 
 renderModes(); applyOp();
-restore().then(() => { renderModes(); applyOp(); applyLevel(); });
+restore().then(() => { renderModes(); applyOp(); applyLevel(); applyAuto(); });
 }
 </script>
 </body>
